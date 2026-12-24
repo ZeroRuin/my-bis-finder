@@ -14,11 +14,12 @@ class UpdateTests(unittest.TestCase):
             'monsters': [{'id':1,'name':'Monster','skills':dict.fromkeys(('atk','def','str','hp','ranged','magic'),1),'defensive':dict.fromkeys(('stab','slash','crush','magic','light','standard','heavy','flat_armour'),0),'attributes':[],'immunities':{}}],
             'spells': [{'name':'Spell','max_hit':1,'spellbook':'standard'}]}
 
-    def scenario(self, incoming, date='2026-10-09', fails=False):
+    def scenario(self, incoming, date='2026-10-09', fails=False, overrides=None):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);directory=root/'src/main/resources/wiki-data';directory.mkdir(parents=True)
             for kind,rows in self.rows.items(): (directory/(kind+'.json')).write_text(json.dumps(rows))
             manifest={'dataSnapshotDate':'2026-09-13','counts':dict.fromkeys(updater.FILES,1),'sha256':{}}
+            if overrides:manifest['localOverrides']={'monsters.json':{'records':overrides}}
             (directory/'manifest.json').write_text(json.dumps(manifest))
             slayer = directory.parent / 'slayer-data'
             slayer.mkdir()
@@ -49,6 +50,7 @@ class UpdateTests(unittest.TestCase):
                         self.assertEqual(pack['tasks']['Monsters']['Area'][0]['automaticIds'], [2])
                     else:
                         self.assertEqual(pack['rows'], json.loads(before[slayer / (name + '.json')])['rows'])
+            self.monsters=json.loads((directory/'monsters.json').read_text())
             return changed,json.loads((directory/'manifest.json').read_text()),json.loads((directory/'equipment.json').read_text())
 
     def test_identical_no_update(self):self.assertFalse(self.scenario(self.rows)[0])
@@ -88,6 +90,43 @@ class UpdateTests(unittest.TestCase):
         new = copy.deepcopy(self.rows)
         new['monsters'].append(dict(new['monsters'][0], id=6))
         self.scenario(new, fails=True)
+
+    def override_rows(self):
+        # Hand-entered game update: bundled HP 9, published data still 1.
+        self.rows['monsters'][0]['level'] = 1
+        self.rows['monsters'].append(dict(copy.deepcopy(self.rows['monsters'][0]), id=2, name='Other', version=''))
+        self.rows['monsters'][1]['skills']['hp'] = 9
+        return [{'id': 2, 'name': 'Other', 'version': '', 'field': 'skills.hp', 'upstream': 1, 'value': 9}]
+
+    def test_local_override_kept_while_published_data_lags(self):
+        overrides = self.override_rows()
+        new = copy.deepcopy(self.rows)
+        new['monsters'][1]['skills']['hp'] = 1
+        changed, manifest, _ = self.scenario(new, overrides=overrides)
+        self.assertFalse(changed)
+        self.assertEqual(manifest['localOverrides']['monsters.json']['records'], overrides)
+
+    def test_local_override_survives_an_unrelated_update(self):
+        overrides = self.override_rows()
+        new = copy.deepcopy(self.rows)
+        new['monsters'][1]['skills']['hp'] = 1
+        new['equipment'][0]['speed'] = 5
+        changed, manifest, rows = self.scenario(new, overrides=overrides)
+        self.assertTrue(changed and rows[0]['speed'] == 5)
+        self.assertEqual(self.monsters[1]['skills']['hp'], 9)
+        self.assertEqual(manifest['localOverrides']['monsters.json']['records'], overrides)
+
+    def test_local_override_retired_when_published_data_matches(self):
+        overrides = self.override_rows()
+        changed, manifest, _ = self.scenario(copy.deepcopy(self.rows), overrides=overrides)
+        self.assertTrue(changed)
+        self.assertNotIn('localOverrides', manifest)
+
+    def test_unexpected_published_value_blocks_override(self):
+        overrides = self.override_rows()
+        new = copy.deepcopy(self.rows)
+        new['monsters'][1]['skills']['hp'] = 5
+        self.scenario(new, fails=True, overrides=overrides)
 
 
 class IncrementalJsonTests(unittest.TestCase):

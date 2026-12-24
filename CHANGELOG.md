@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The weekly Wiki data update keeps hand-entered game update values, such as the November TFA boss HP, until the Wiki data matches, instead of failing every week.
+
 ## 0.9.7.5 — The Fractured Archive Balance Changes and Wiki Data Update
 
 - Update The Fractured Archive targets for the 11 November 2026 game update.
