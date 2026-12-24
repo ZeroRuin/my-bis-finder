@@ -52,10 +52,31 @@
     "monsters.json": {
       "appliedAt": "2026-11-12",
       "source": "Old School RuneScape game update post, 11 November 2026",
-      "changes": [
-        "Bork hp 1500 -> 1650",
-        "The Smorks hp 600 -> 650",
-        "Xarth hp 2600 -> 2450"
+      "records": [
+        {
+          "id": 16640,
+          "name": "Bork",
+          "version": "",
+          "field": "skills.hp",
+          "upstream": 1500,
+          "value": 1650
+        },
+        {
+          "id": 16641,
+          "name": "The Smorks",
+          "version": "",
+          "field": "skills.hp",
+          "upstream": 600,
+          "value": 650
+        },
+        {
+          "id": 16684,
+          "name": "Xarth",
+          "version": "",
+          "field": "skills.hp",
+          "upstream": 2600,
+          "value": 2450
+        }
       ]
     }
   }

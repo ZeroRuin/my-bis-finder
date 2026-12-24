@@ -157,6 +157,51 @@ def incremental_json(kind, previous, incoming):
     return result
 
 
+def apply_overrides(filename, rows, manifest, lines):
+    """Keep hand-entered values from a game update until the published data matches.
+
+    Each override names one record (id, name, version), one dotted field, the
+    value the published data still had when it was entered (`upstream`) and the
+    value to keep (`value`). Published data equal to `value` retires the override;
+    any other published value stops the import for review. Returns True when the
+    manifest's override list changed.
+    """
+    entry = manifest.get('localOverrides', {}).get(filename)
+    if not entry:
+        return False
+    kept = []
+    for override in entry['records']:
+        matches = [row for row in rows if row.get('id') == override['id']
+                   and row.get('name') == override['name']
+                   and row.get('version', '') == override.get('version', '')]
+        label = f"{override['name']} {override['field']}"
+        if len(matches) != 1:
+            raise ValueError(f'{filename}: local override for {label} matches {len(matches)} records; review it')
+        *parents, leaf = override['field'].split('.')
+        target = matches[0]
+        for key in parents:
+            target = target[key]
+        if target[leaf] == override['value']:
+            lines.append(f"- {filename}: published data now has {label} {override['value']}; local override retired.")
+        elif target[leaf] == override['upstream']:
+            target[leaf] = override['value']
+            kept.append(override)
+        else:
+            raise ValueError(f"{filename}: published {label} changed to {target[leaf]} "
+                             f"(local override keeps {override['value']}); review it")
+    if kept:
+        lines.append(f'- {filename}: {len(kept)} local override(s) kept until the published data matches.')
+    if len(kept) == len(entry['records']):
+        return False
+    if kept:
+        entry['records'] = kept
+    else:
+        del manifest['localOverrides'][filename]
+        if not manifest['localOverrides']:
+            del manifest['localOverrides']
+    return True
+
+
 def refresh_slayer(directory, previous, updated):
     # A reviewed picker entry can represent several NPC IDs. Compare the
     # entire named family (including order), as well as the referenced IDs.
@@ -203,12 +248,14 @@ def run(root):
     if len(head) != 40 or any(c not in '0123456789abcdef' for c in head):
         raise ValueError('Invalid upstream commit SHA')
     staged, lines = {}, [f'Upstream: https://github.com/{UPSTREAM}/commit/{head}', '']
+    overrides_changed = False
     for kind in FILES:
         filename = kind + '.json'
         previous = (directory / filename).read_bytes()
         old = json.loads(previous)
         new = json.loads(fetch(f'https://raw.githubusercontent.com/{UPSTREAM}/{head}/cdn/json/{filename}'))
         validate(kind, new, old)
+        overrides_changed |= apply_overrides(filename, new, manifest, lines)
         if equivalent(old, new):
             lines.append(f'- {filename}: unchanged.')
             continue
@@ -232,6 +279,8 @@ def run(root):
                                 staged['monsters.json'])
         lines.append('- Slayer: reviewed and spawn mappings validated; automatic Konar targets rebuilt.')
     # Nothing is written until all downloads and validation succeed.
+    if overrides_changed and not staged:
+        (directory / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
     if staged:
         manifest.setdefault('importBaselineDates', {kind + '.json': manifest['dataSnapshotDate'] for kind in FILES})
         manifest['dataSnapshotDate'] = dt.datetime.now(dt.timezone.utc).date().isoformat()
@@ -250,9 +299,9 @@ def run(root):
             out.write(report)
     if os.environ.get('GITHUB_OUTPUT'):
         with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
-            out.write('changed=' + str(bool(staged)).lower() + '\n')
+            out.write('changed=' + str(bool(staged) or overrides_changed).lower() + '\n')
     print(report)
-    return bool(staged)
+    return bool(staged) or overrides_changed
 
 
 if __name__ == '__main__':
